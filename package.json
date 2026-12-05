@@ -1,0 +1,15 @@
+{
+  "name": "ping-pong-online",
+  "version": "1.0.0",
+  "description": "Ping pong 2D online com salas por código",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

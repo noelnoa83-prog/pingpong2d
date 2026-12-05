@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ping Pong Online</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; padding: 16px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #10141f; color: #fff; font-family: system-ui, sans-serif; text-align: center;
+    }
+    button, input {
+      font-size: 18px; padding: 12px 18px; margin: 6px; border-radius: 8px; border: 0;
+    }
+    button { background: #35c46a; color: #06210f; font-weight: bold; cursor: pointer; }
+    input { width: 160px; text-align: center; text-transform: uppercase; letter-spacing: 4px; }
+    canvas {
+      width: 100%; max-width: 800px; aspect-ratio: 8 / 5;
+      background: #000; border: 2px solid #fff; touch-action: none;
+    }
+    .hidden { display: none; }
+    #code { font-size: 48px; letter-spacing: 10px; }
+    #status { min-height: 24px; color: #ffd166; }
+  </style>
+</head>
+<body>
+  <h1>🏓 Ping Pong Online</h1>
+
+  <div id="menu">
+    <button id="create">Criar sala</button>
+    <p>ou</p>
+    <input id="input" maxlength="4" placeholder="CÓDIGO" autocomplete="off">
+    <button id="join">Entrar</button>
+  </div>
+
+  <div id="lobby" class="hidden">
+    <p>Envie este código para seu amigo:</p>
+    <div id="code"></div>
+    <p>Aguardando o segundo jogador...</p>
+  </div>
+
+  <div id="game" class="hidden" style="width:100%; max-width:800px">
+    <p id="info"></p>
+    <canvas id="canvas" width="800" height="500"></canvas>
+    <p>Arraste o dedo/mouse ou use W/S e as setas</p>
+    <button id="rematch" class="hidden">Jogar de novo</button>
+  </div>
+
+  <p id="status"></p>
+
+  <script>
+    const W = 800, H = 500, PADDLE_W = 12, PADDLE_H = 90, PADDLE_X = 20, BALL = 10;
+    const $ = (id) => document.getElementById(id);
+    const canvas = $('canvas');
+    const ctx = canvas.getContext('2d');
+
+    let ws, me = 0, state = null, targetY = H / 2, sentY = null;
+    const keys = {};
+
+    function show(screen) {
+      ['menu', 'lobby', 'game'].forEach((id) => $(id).classList.toggle('hidden', id !== screen));
+    }
+
+    function connect() {
+      const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(`${protocol}//${location.host}`);
+
+      ws.onopen = () => ($('status').textContent = '');
+      ws.onclose = () => {
+        show('menu');
+        $('status').textContent = 'Conexão perdida. Reconectando...';
+        setTimeout(connect, 2000);
+      };
+
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(event.data);
+
+        if (msg.type === 'created') {
+          $('code').textContent = msg.code;
+          $('status').textContent = '';
+          show('lobby');
+        } else if (msg.type === 'start') {
+          me = msg.player;
+          state = null;
+          targetY = H / 2;
+          sentY = null;
+          $('info').textContent = `Sala ${msg.code} — você é a raquete ${me === 0 ? 'da esquerda' : 'da direita'}`;
+          $('status').textContent = '';
+          $('rematch').classList.add('hidden');
+          $('rematch').disabled = false;
+          show('game');
+        } else if (msg.type === 'state') {
+          state = msg;
+          if (msg.winner !== null) $('rematch').classList.remove('hidden');
+        } else if (msg.type === 'opponent_left') {
+          show('menu');
+          $('status').textContent = 'O outro jogador saiu da sala.';
+        } else if (msg.type === 'error') {
+          $('status').textContent = msg.message;
+        }
+      };
+    }
+
+    function send(msg) {
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+    }
+
+    $('create').onclick = () => send({ type: 'create' });
+    $('join').onclick = () => send({ type: 'join', code: $('input').value });
+    $('input').onkeydown = (e) => { if (e.key === 'Enter') $('join').click(); };
+    $('rematch').onclick = () => {
+      send({ type: 'rematch' });
+      $('rematch').disabled = true;
+      $('status').textContent = 'Aguardando o outro jogador aceitar...';
+    };
+
+    // Mouse e toque
+    function pointer(e) {
+      const rect = canvas.getBoundingClientRect();
+      targetY = ((e.clientY - rect.top) / rect.height) * H;
+    }
+    canvas.addEventListener('pointerdown', pointer);
+    canvas.addEventListener('pointermove', pointer);
+
+    // Teclado
+    addEventListener('keydown', (e) => (keys[e.key.toLowerCase()] = true));
+    addEventListener('keyup', (e) => (keys[e.key.toLowerCase()] = false));
+
+    // Envia a posição da raquete 60 vezes por segundo, só quando muda
+    setInterval(() => {
+      if ($('game').classList.contains('hidden')) return;
+      if (keys.w || keys.arrowup) targetY -= 9;
+      if (keys.s || keys.arrowdown) targetY += 9;
+      targetY = Math.max(PADDLE_H / 2, Math.min(H - PADDLE_H / 2, targetY));
+      if (targetY !== sentY) {
+        send({ type: 'move', y: targetY });
+        sentY = targetY;
+      }
+    }, 1000 / 60);
+
+    function draw() {
+      requestAnimationFrame(draw);
+      ctx.clearRect(0, 0, W, H);
+      if (!state) return;
+
+      // Linha do meio
+      ctx.fillStyle = '#555';
+      for (let y = 0; y < H; y += 30) ctx.fillRect(W / 2 - 2, y, 4, 15);
+
+      // Raquetes (a sua é verde)
+      [PADDLE_X, W - PADDLE_X - PADDLE_W].forEach((x, i) => {
+        ctx.fillStyle = i === me ? '#35c46a' : '#fff';
+        ctx.fillRect(x, state.paddles[i] - PADDLE_H / 2, PADDLE_W, PADDLE_H);
+      });
+
+      // Bola e placar
+      ctx.fillStyle = '#fff';
+      ctx.fillRect(state.ball.x - BALL / 2, state.ball.y - BALL / 2, BALL, BALL);
+      ctx.font = 'bold 48px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(state.score[0], W / 2 - 60, 60);
+      ctx.fillText(state.score[1], W / 2 + 60, 60);
+
+      if (state.winner !== null) {
+        ctx.fillStyle = '#ffd166';
+        ctx.fillText(state.winner === me ? 'Você venceu!' : 'Você perdeu!', W / 2, H / 2 - 40);
+      }
+    }
+
+    connect();
+    draw();
+  </script>
+</body>
+</html>
